@@ -74,6 +74,11 @@ interface Waiter<T> {
   reject(reason: unknown): void;
 }
 
+interface Tracker {
+  computation: Computation<unknown>;
+  sources: Set<GraphNode>;
+}
+
 interface Computation<T> extends GraphNode {
   kind: "memo" | "effect";
   state: ComputationState;
@@ -84,6 +89,7 @@ interface Computation<T> extends GraphNode {
   sources: Set<GraphNode>;
   nextSources: Set<GraphNode>;
   sourceVersions: Map<GraphNode, number>;
+  tracker: Tracker;
   pendingCell: SignalNode<boolean>;
   holdCell: SignalNode<boolean>;
   errorCell: SignalNode<unknown>;
@@ -120,7 +126,7 @@ export class PendingError extends Error {
 
 const EMPTY_ABORT_SIGNAL = new AbortController().signal;
 
-let activeTracker: { computation: Computation<unknown>; sources: Set<GraphNode> } | null = null;
+let activeTracker: Tracker | null = null;
 let currentOwner: Owner | null = null;
 let batchDepth = 0;
 let scheduled = false;
@@ -205,6 +211,7 @@ function invalidatePendingRun<T>(computation: Computation<T>): void {
 }
 
 function markCheck(source: GraphNode): void {
+  if (source.observers.size === 0) return;
   for (const observer of source.observers) invalidationStack.push(observer);
   if (invalidating) return;
 
@@ -260,6 +267,7 @@ export function createReactiveCell<T>(initial: T, equals: Equality<T> = Object.i
 
 function setPending<T>(computation: Computation<T>, pending: boolean, promise: Promise<unknown> | null = null): void {
   if (!pending) {
+    if (!computation.pending) return;
     computation.pendingInput = null;
     computation.pendingPromise = null;
     computation.pendingWake?.();
@@ -333,6 +341,7 @@ function replaceDependencies<T>(computation: Computation<T>, nextSources: Set<Gr
   computation.sources = nextSources;
   computation.nextSources = previousSources;
   computation.nextSources.clear();
+  computation.tracker.sources = computation.nextSources;
 
   const versions = computation.sourceVersions;
   versions.clear();
@@ -383,7 +392,7 @@ function notifyMemoValue<T>(computation: Computation<T>): void {
 }
 
 function resolveWaiters<T>(computation: Computation<T>): void {
-  if (computation.pending) return;
+  if (computation.pending || computation.waiters.size === 0) return;
   if (computation.hasError) {
     for (const waiter of computation.waiters) waiter.reject(computation.error);
   } else if (computation.hasValue) {
@@ -479,12 +488,15 @@ function runComputation<T>(computation: Computation<T>): void {
   computation.abortController = controller;
   const nextSources = computation.nextSources;
   nextSources.clear();
+  computation.tracker.sources = nextSources;
   const previousTracker = activeTracker;
   const previousOwner = currentOwner;
   const runOwner = computation.runOwner ?? (computation.runOwner = makeOwner(computation.parentOwner));
-  cleanupOwnerContents(runOwner);
+  if (runOwner.computations.size > 0 || runOwner.owners.size > 0 || runOwner.cleanups.length > 0) {
+    cleanupOwnerContents(runOwner);
+  }
   computation.state = "running";
-  activeTracker = { computation: computation as Computation<unknown>, sources: nextSources };
+  activeTracker = computation.tracker;
   currentOwner = runOwner;
 
   let result: unknown;
@@ -636,6 +648,7 @@ function createComputation<T>(
     sources: new Set(),
     nextSources: new Set(),
     sourceVersions: new Map(),
+    tracker: undefined as unknown as Tracker,
     observers: new Set(),
     version: 0,
     pending: false,
@@ -657,6 +670,10 @@ function createComputation<T>(
     waiters: new Set(),
     queued: false,
     ...(name === undefined ? {} : { name })
+  };
+  computation.tracker = {
+    computation: computation as Computation<unknown>,
+    sources: computation.nextSources
   };
   currentOwner?.computations.add(computation as Computation<unknown>);
   return computation;
