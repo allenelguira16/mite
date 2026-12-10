@@ -14,8 +14,6 @@ Or from this package:
 pnpm bench
 ```
 
-The script uses `vitest bench --run`, so it exits after the report instead of entering watch mode.
-
 The benchmark compares Mite's public reactive primitives with `@solidjs/signals@2.0.5`, the standalone reactive core that powers Solid 2.0.
 
 We intentionally import `@solidjs/signals` instead of `solid-js` in the Node benchmark. The `solid-js` Node export resolves to its server entry, whose effects are intentionally inert. Comparing Mite to that entry would be misleading. `@solidjs/signals` runs the actual reactive graph used by Solid 2.0.
