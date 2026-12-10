@@ -158,6 +158,10 @@ function isComputation(node: GraphNode): node is Computation<unknown> {
   return node.kind === "memo" || node.kind === "effect";
 }
 
+function isSignalNode(node: GraphNode): node is SignalNode<unknown> {
+  return node.kind === "signal";
+}
+
 function track(source: GraphNode): void {
   const tracker = activeTracker;
   if (!tracker || tracker.computation === source) return;
@@ -575,7 +579,7 @@ function updateComputation(computation: Computation<unknown>): void {
 
   for (const source of computation.sources) {
     if (isComputation(source)) updateComputation(source);
-    if (source.kind !== "signal" || !source.pending) continue;
+    if (!isSignalNode(source) || !source.pending) continue;
 
     pendingCount++;
     singlePending = source;
@@ -599,7 +603,7 @@ function updateComputation(computation: Computation<unknown>): void {
       const pendingPromises: Promise<unknown>[] = [];
       computation.pendingDependencies.clear();
       for (const source of computation.sources) {
-        if (source.kind !== "signal" || !source.pending) continue;
+        if (!isSignalNode(source) || !source.pending) continue;
         const promise = source.pendingPromise ?? new Promise<never>(() => {});
         computation.pendingDependencies.set(source, promise);
         pendingPromises.push(promise);
