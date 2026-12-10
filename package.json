@@ -1,0 +1,23 @@
+{
+  "name": "mite-workspace",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -r --filter=\"./packages/**\" build",
+    "lint": "oxlint",
+    "format": "oxfmt",
+    "test": "pnpm -r --if-present test"
+  },
+  "devDependencies": {
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "oxlint-tsgolint": "^7.0.2009"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "^11.17.0",
+      "onFail": "download"
+    }
+  }
+}

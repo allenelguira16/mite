@@ -1,0 +1,10 @@
+node_modules
+coverage
+.output
+dist/
+*.tsbuildinfo
+
+# Local, machine-specific benchmark baselines
+# Benchmark suite output and machine-specific baselines
+/benchmarking/*/.cache/
+/benchmarking/*/.baselines/
