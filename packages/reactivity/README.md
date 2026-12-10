@@ -48,7 +48,7 @@ state.value = { page: 2, filter: "active" };
 state.value.page = 3;
 ```
 
-Use `$state` when the value should be treated atomically. `state.update(current => next)` is available for a whole-value update. It does not proxy nested objects.
+Use `$state` when the value should be treated atomically. Assign with `state.value = next` or call `state.set(next)`; the function form is useful in hot write loops. `state.update(current => next)` is available for a whole-value update. It does not proxy nested objects.
 
 ### `$store(initial = {})`
 

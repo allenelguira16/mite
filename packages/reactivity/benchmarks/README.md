@@ -29,7 +29,8 @@ We intentionally import `@solidjs/signals` instead of `solid-js` in the Node ben
 | 1 / 10 / 100 / 1,000 writes + flush | Batch overhead and write-count scaling with one dependent effect |
 | 1,000 writes without observers | State-write overhead without graph fan-out |
 | 1,000 writes with `equals: false` | Comparator overhead versus write/notification overhead |
-| StateRef accessor vs reactive-cell writer | Cost of the public accessor wrapper versus the internal cell writer |
+| StateRef.value vs StateRef.set | Cost of accessor assignment versus function-based assignment |
+| StateRef.set vs reactive-cell writer | Checks whether the public function setter matches the internal cell writer |
 | Batched vs unbatched writes | Cost added by Mite's batch bookkeeping when no observers exist |
 | Async memo | Source invalidation, Promise settlement, and reading the settled result |
 
@@ -43,7 +44,7 @@ Fixtures are created before timed iterations and disposed after each comparison.
 - The Mite/Solid store APIs have different write shapes (direct proxy mutation vs draft callback); the benchmark includes those public API costs.
 - Batch semantics also differ: Mite exposes each write immediately and may need to re-invalidate after an in-batch derived read; Solid stages signal writes for its update flush. The batch scaling cases are therefore an end-to-end API comparison, not an isolated measurement of queue-drain cost.
 - The 1,000-write diagnostic cases separate writes with no observers from writes that notify one effect, and compare default equality with `equals: false` to help locate per-write costs.
-- The Mite-only diagnostics compare the public `StateRef.value` accessor with the internal reactive-cell writer, then compare the same writes inside and outside `batch()`. They help isolate API-wrapper overhead from batch bookkeeping.
+- The Mite-only diagnostics compare `StateRef.value`, the new function-based `StateRef.set()`, and the internal reactive-cell writer, then compare writes inside and outside `batch()`. They help isolate accessor-dispatch overhead from batch bookkeeping.
 - Async numbers include Promise and scheduler costs. They are a separate workload and should not be compared directly with synchronous cases.
 
 The Solid 2.0.5 reactive-core package declares Node.js `>=22.12.0`; use Node 22.12 or newer to run the comparison. The published Mite runtime itself remains compatible with Node 18 or newer.

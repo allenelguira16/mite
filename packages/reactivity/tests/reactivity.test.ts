@@ -22,6 +22,18 @@ describe("$state and $derived", () => {
     expect(state.value).toBe(7);
   });
 
+  it("supports the direct set method", () => {
+    const value = $state(1);
+    const seen: number[] = [];
+    $effect(() => { seen.push(value.value); });
+    flush();
+
+    expect(value.set(2)).toBe(2);
+    flush();
+    expect(value.value).toBe(2);
+    expect(seen).toEqual([1, 2]);
+  });
+
   it("tracks reads and updates derived values", () => {
     const count = $state(2);
     const doubled = $derived(() => count.value * 2);

@@ -255,6 +255,23 @@ function createSolidBatchWriteOnlyFixture(writeCount: number, equals: false | un
   });
 }
 
+function createMiteStateSetBatchWriteOnlyFixture(writeCount: number): Fixture {
+  return createMiteRoot(dispose => {
+    const source = $state(0);
+    return {
+      step(value: number) {
+        miteBatchNow(() => {
+          for (let index = 0; index < writeCount; index++) {
+            source.set(value + index);
+          }
+        });
+        return source.peek();
+      },
+      dispose
+    };
+  });
+}
+
 function createMiteCellBatchWriteOnlyFixture(writeCount: number): Fixture {
   return createMiteRoot(dispose => {
     const cell = createReactiveCell(0);
@@ -468,14 +485,30 @@ test("1,000 batched writes + one effect (equals: false)", async ({ bench }) => {
   }
 });
 
-test("1,000 batched writes: StateRef accessor vs reactive-cell writer", async ({ bench }) => {
-  const state = createMiteBatchWriteOnlyFixture(1_000);
+test("1,000 batched writes: StateRef.value vs StateRef.set", async ({ bench }) => {
+  const accessor = createMiteBatchWriteOnlyFixture(1_000);
+  const setter = createMiteStateSetBatchWriteOnlyFixture(1_000);
+  let accessorValue = 0;
+  let setterValue = 0;
+  try {
+    await bench.compare(
+      bench("StateRef.value", () => accessor.step(accessorValue += 1_000)),
+      bench("StateRef.set", () => setter.step(setterValue += 1_000))
+    );
+  } finally {
+    accessor.dispose();
+    setter.dispose();
+  }
+});
+
+test("1,000 batched writes: StateRef.set vs reactive-cell writer", async ({ bench }) => {
+  const state = createMiteStateSetBatchWriteOnlyFixture(1_000);
   const cell = createMiteCellBatchWriteOnlyFixture(1_000);
   let stateValue = 0;
   let cellValue = 0;
   try {
     await bench.compare(
-      bench("StateRef.value", () => state.step(stateValue += 1_000)),
+      bench("StateRef.set", () => state.step(stateValue += 1_000)),
       bench("ReactiveCell.write", () => cell.step(cellValue += 1_000))
     );
   } finally {

@@ -22,6 +22,8 @@ export interface DerivedOptions<T> {
 
 export interface StateRef<T> {
   value: T;
+  /** Set the whole value through a direct function call. */
+  set(next: T): T;
   update(updater: (current: T) => T): T;
   peek(): T;
 }
@@ -850,6 +852,9 @@ export function $state<T = undefined>(initial?: T, options: StateOptions<T> = {}
     },
     set value(next: T) {
       writeSignal(node, next);
+    },
+    set(next: T) {
+      return writeSignal(node, next);
     },
     update(updater: (current: T) => T) {
       const next = updater(node.value);
