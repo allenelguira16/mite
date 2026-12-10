@@ -109,7 +109,7 @@ interface Computation<T> extends GraphNode {
   /** Raw promise for the active async result or dependency aggregate. */
   pendingInput: Promise<unknown> | null;
   pendingWake: (() => void) | null;
-  pendingDependencies: Map<SignalNode<unknown>, Promise<unknown>>;
+  pendingDependencies: Map<GraphNode, Promise<unknown>>;
   abortController: AbortController | null;
   cancelAsync: Cleanup | null;
   runId: number;
@@ -376,7 +376,7 @@ function replaceDependencies<T>(computation: Computation<T>, nextSources: Set<Gr
   const hasMemoPair = nextSources.size === 2;
   let singleSource: GraphNode | null = null;
   let memoSource: Computation<unknown> | null = null;
-  let memoHoldCell: SignalNode<boolean> | null = null;
+  let memoHoldCell: GraphNode | null = null;
 
   for (const source of previousSources) {
     if (!nextSources.has(source)) source.observers.delete(computation as Computation<unknown>);
@@ -448,7 +448,7 @@ function disposeComputation(computation: Computation<unknown>): void {
   for (const source of computation.sources) source.observers.delete(computation);
   computation.sources.clear();
   computation.nextSources.clear();
-  computation.sourceVersions.clear();
+  computation.sourceVersions?.clear();
   computation.abortController?.abort();
   computation.cancelAsync?.();
   computation.cancelAsync = null;
@@ -645,7 +645,7 @@ function updateComputation(computation: Computation<unknown>): void {
 
   const wasCheck = computation.state === "check";
   let pendingCount = 0;
-  let singlePending: SignalNode<unknown> | undefined;
+  let singlePending: GraphNode | undefined;
   let pendingDependenciesMatch = true;
 
   const memoSource = computation.memoSource;
