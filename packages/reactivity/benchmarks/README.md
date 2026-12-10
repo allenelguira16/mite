@@ -32,6 +32,7 @@ We intentionally import `@solidjs/signals` instead of `solid-js` in the Node ben
 | StateRef.value vs StateRef.set | Cost of accessor assignment versus function-based assignment |
 | Cached vs direct StateRef.set call | Cost of repeated `source.set(next)` member calls versus a cached setter reference |
 | Plain JavaScript write controls | Accessor, method, and data-property costs without Mite's reactive graph |
+| Accessor-shaped object controls | Whether placing a method beside an accessor changes method-call performance |
 | StateRef.set vs reactive-cell writer | Checks whether the public function setter matches the internal cell writer |
 | Batched vs unbatched writes | Cost added by Mite's batch bookkeeping when no observers exist |
 | Async memo | Source invalidation, Promise settlement, and reading the settled result |
@@ -46,7 +47,7 @@ Fixtures are created before timed iterations and disposed after each comparison.
 - The Mite/Solid store APIs have different write shapes (direct proxy mutation vs draft callback); the benchmark includes those public API costs.
 - Batch semantics also differ: Mite exposes each write immediately and may need to re-invalidate after an in-batch derived read; Solid stages signal writes for its update flush. The batch scaling cases are therefore an end-to-end API comparison, not an isolated measurement of queue-drain cost.
 - The 1,000-write diagnostic cases separate writes with no observers from writes that notify one effect, and compare default equality with `equals: false` to help locate per-write costs.
-- The Mite-only diagnostics compare `StateRef.value`, the function-based `StateRef.set()` with direct `source.set(next)` calls and with a cached setter reference, and the internal reactive-cell writer, then compare writes inside and outside `batch()`. They help isolate accessor-dispatch overhead from batch bookkeeping. Plain JavaScript control cases determine whether any accessor/member-lookup penalty also appears without Mite.
+- The Mite-only diagnostics compare `StateRef.value`, the function-based `StateRef.set()` with direct `source.set(next)` calls and with a cached setter reference, and the internal reactive-cell writer, then compare writes inside and outside `batch()`. They help isolate accessor-dispatch overhead from batch bookkeeping. Plain JavaScript control cases determine whether any accessor/member-lookup penalty also appears without Mite. An additional control checks whether an accessor on the same object changes the cost of calling an unrelated setter method.
 - Async numbers include Promise and scheduler costs. They are a separate workload and should not be compared directly with synchronous cases.
 
 The Solid 2.0.5 reactive-core package declares Node.js `>=22.12.0`; use Node 22.12 or newer to run the comparison. The published Mite runtime itself remains compatible with Node 18 or newer.

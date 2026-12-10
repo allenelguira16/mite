@@ -392,6 +392,77 @@ function createPlainDataPropertyFixture(writeCount: number): PlainWriteFixture {
   };
 }
 
+
+function createPlainMethodWithAccessorFixture(
+  writeCount: number,
+  cacheSetter: boolean
+): PlainWriteFixture {
+  let current = 0;
+  const state = {
+    get value() {
+      return current;
+    },
+    set value(next: number) {
+      current = next;
+    },
+    set: (next: number) => {
+      current = next;
+    },
+    peek: () => current
+  };
+  const set = state.set;
+  const peek = state.peek;
+  return {
+    step(value: number) {
+      let checksum = 0;
+      if (cacheSetter) {
+        for (let index = 0; index < writeCount; index++) {
+          set(value + index);
+          checksum = Math.imul(checksum ^ peek(), 16_777_619);
+        }
+      } else {
+        for (let index = 0; index < writeCount; index++) {
+          state.set(value + index);
+          checksum = Math.imul(checksum ^ peek(), 16_777_619);
+        }
+      }
+      return checksum;
+    }
+  };
+}
+
+function createPlainClosureMethodFixture(
+  writeCount: number,
+  cacheSetter: boolean
+): PlainWriteFixture {
+  let current = 0;
+  const state = {
+    set: (next: number) => {
+      current = next;
+    },
+    peek: () => current
+  };
+  const set = state.set;
+  const peek = state.peek;
+  return {
+    step(value: number) {
+      let checksum = 0;
+      if (cacheSetter) {
+        for (let index = 0; index < writeCount; index++) {
+          set(value + index);
+          checksum = Math.imul(checksum ^ peek(), 16_777_619);
+        }
+      } else {
+        for (let index = 0; index < writeCount; index++) {
+          state.set(value + index);
+          checksum = Math.imul(checksum ^ peek(), 16_777_619);
+        }
+      }
+      return checksum;
+    }
+  };
+}
+
 async function createMiteAsyncFixture(): Promise<AsyncFixture> {
   const fixture = createMiteRoot(dispose => {
     const source = $state(0);
@@ -659,6 +730,29 @@ test("1,000 observable plain JavaScript writes: cached vs looked-up method", asy
   await bench.compare(
     bench("Cached plain method", () => cached.step(cachedValue += 1_000)),
     bench("Plain method lookup", () => lookedUp.step(lookedUpValue += 1_000))
+  );
+});
+
+
+test("1,000 writes: method lookup with vs without accessor-shaped object", async ({ bench }) => {
+  const withAccessor = createPlainMethodWithAccessorFixture(1_000, false);
+  const methodOnly = createPlainClosureMethodFixture(1_000, false);
+  let accessorValue = 0;
+  let methodValue = 0;
+  await bench.compare(
+    bench("Method on accessor-shaped object", () => withAccessor.step(accessorValue += 1_000)),
+    bench("Method-only object", () => methodOnly.step(methodValue += 1_000))
+  );
+});
+
+test("1,000 writes: cached method with vs without accessor-shaped object", async ({ bench }) => {
+  const withAccessor = createPlainMethodWithAccessorFixture(1_000, true);
+  const methodOnly = createPlainClosureMethodFixture(1_000, true);
+  let accessorValue = 0;
+  let methodValue = 0;
+  await bench.compare(
+    bench("Cached method on accessor-shaped object", () => withAccessor.step(accessorValue += 1_000)),
+    bench("Cached method-only object", () => methodOnly.step(methodValue += 1_000))
   );
 });
 
