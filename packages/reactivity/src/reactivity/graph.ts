@@ -645,7 +645,7 @@ function updateComputation(computation: Computation<unknown>): void {
 
   const wasCheck = computation.state === "check";
   let pendingCount = 0;
-  let singlePending: GraphNode | undefined;
+  let singlePending: (GraphNode & { pendingPromise: Promise<unknown> | null }) | undefined;
   let pendingDependenciesMatch = true;
 
   const memoSource = computation.memoSource;
