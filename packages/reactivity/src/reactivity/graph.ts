@@ -82,6 +82,7 @@ interface Computation<T> extends GraphNode {
   hasValue: boolean;
   equals: Equality<T>;
   sources: Set<GraphNode>;
+  nextSources: Set<GraphNode>;
   sourceVersions: Map<GraphNode, number>;
   pendingCell: SignalNode<boolean>;
   holdCell: SignalNode<boolean>;
@@ -101,6 +102,7 @@ interface Computation<T> extends GraphNode {
   parentOwner: Owner | null;
   runOwner: Owner | null;
   waiters: Set<Waiter<T>>;
+  queued: boolean;
   name?: string;
 }
 
@@ -116,12 +118,17 @@ export class PendingError extends Error {
   }
 }
 
+const EMPTY_ABORT_SIGNAL = new AbortController().signal;
+
 let activeTracker: { computation: Computation<unknown>; sources: Set<GraphNode> } | null = null;
 let currentOwner: Owner | null = null;
 let batchDepth = 0;
 let scheduled = false;
 let flushing = false;
-const effectQueue = new Set<Computation<unknown>>();
+const effectQueue: Computation<unknown>[] = [];
+let effectQueueIndex = 0;
+const invalidationStack: Computation<unknown>[] = [];
+let invalidating = false;
 
 function makeOwner(parent: Owner | null): Owner {
   const owner: Owner = {
@@ -164,7 +171,7 @@ function createSignalNode<T>(value: T, equals: Equality<T> = Object.is): SignalN
 }
 
 function scheduleFlush(): void {
-  if (scheduled || flushing || batchDepth > 0 || effectQueue.size === 0) return;
+  if (scheduled || flushing || batchDepth > 0 || effectQueue.length === 0) return;
   scheduled = true;
   queueMicrotask(() => {
     scheduled = false;
@@ -173,8 +180,9 @@ function scheduleFlush(): void {
 }
 
 function scheduleEffect(computation: Computation<unknown>): void {
-  if (computation.state === "disposed") return;
-  effectQueue.add(computation);
+  if (computation.state === "disposed" || computation.queued) return;
+  computation.queued = true;
+  effectQueue.push(computation);
   scheduleFlush();
 }
 
@@ -197,15 +205,23 @@ function invalidatePendingRun<T>(computation: Computation<T>): void {
 }
 
 function markCheck(source: GraphNode): void {
-  const stack = [...source.observers];
-  while (stack.length > 0) {
-    const computation = stack.pop()!;
-    if (computation.state === "disposed" || computation.state === "running") continue;
-    if (computation.state !== "clean") continue;
-    computation.state = "check";
-    invalidatePendingRun(computation);
-    if (computation.kind === "effect") scheduleEffect(computation);
-    for (const observer of computation.observers) stack.push(observer);
+  for (const observer of source.observers) invalidationStack.push(observer);
+  if (invalidating) return;
+
+  invalidating = true;
+  try {
+    while (invalidationStack.length > 0) {
+      const computation = invalidationStack.pop()!;
+      if (computation.state === "disposed" || computation.state === "running") continue;
+      if (computation.state !== "clean") continue;
+      computation.state = "check";
+      invalidatePendingRun(computation);
+      if (computation.kind === "effect") scheduleEffect(computation);
+      for (const observer of computation.observers) invalidationStack.push(observer);
+    }
+  } finally {
+    invalidationStack.length = 0;
+    invalidating = false;
   }
 }
 
@@ -306,21 +322,26 @@ function clearError<T>(computation: Computation<T>): void {
 }
 
 function replaceDependencies<T>(computation: Computation<T>, nextSources: Set<GraphNode>): void {
-  for (const source of computation.sources) {
+  const previousSources = computation.sources;
+  for (const source of previousSources) {
     if (!nextSources.has(source)) source.observers.delete(computation as Computation<unknown>);
   }
   for (const source of nextSources) {
-    if (!computation.sources.has(source)) source.observers.add(computation as Computation<unknown>);
+    if (!previousSources.has(source)) source.observers.add(computation as Computation<unknown>);
   }
+
   computation.sources = nextSources;
-  computation.sourceVersions = new Map([...nextSources].map(source => [source, source.version]));
+  computation.nextSources = previousSources;
+  computation.nextSources.clear();
+
+  const versions = computation.sourceVersions;
+  versions.clear();
+  for (const source of computation.sources) versions.set(source, source.version);
 }
 
-function disposeOwner(owner: Owner): void {
-  if (owner.disposed) return;
-  owner.disposed = true;
-  for (const computation of [...owner.computations]) disposeComputation(computation);
-  for (const child of [...owner.owners]) disposeOwner(child);
+function cleanupOwnerContents(owner: Owner): void {
+  for (const computation of owner.computations) disposeComputation(computation);
+  for (const child of owner.owners) disposeOwner(child);
   for (let index = owner.cleanups.length - 1; index >= 0; index--) {
     try {
       owner.cleanups[index]!();
@@ -329,15 +350,22 @@ function disposeOwner(owner: Owner): void {
     }
   }
   owner.cleanups.length = 0;
+}
+
+function disposeOwner(owner: Owner): void {
+  if (owner.disposed) return;
+  owner.disposed = true;
+  cleanupOwnerContents(owner);
   owner.parent?.owners.delete(owner);
 }
 
 function disposeComputation(computation: Computation<unknown>): void {
   if (computation.state === "disposed") return;
   computation.state = "disposed";
-  effectQueue.delete(computation);
+  computation.queued = false;
   for (const source of computation.sources) source.observers.delete(computation);
   computation.sources.clear();
+  computation.nextSources.clear();
   computation.sourceVersions.clear();
   computation.abortController?.abort();
   computation.cancelAsync?.();
@@ -445,16 +473,16 @@ function runAsyncIterable<T>(computation: Computation<T>, runId: number, iterabl
 function runComputation<T>(computation: Computation<T>): void {
   cancelCurrentAsync(computation);
   computation.pendingDependencies.clear();
-  if (computation.runOwner) disposeOwner(computation.runOwner);
 
   const runId = ++computation.runId;
-  const controller = new AbortController();
+  const controller = computation.compute.length >= 2 ? new AbortController() : null;
   computation.abortController = controller;
-  const nextSources = new Set<GraphNode>();
+  const nextSources = computation.nextSources;
+  nextSources.clear();
   const previousTracker = activeTracker;
   const previousOwner = currentOwner;
-  const runOwner = makeOwner(computation.parentOwner);
-  computation.runOwner = runOwner;
+  const runOwner = computation.runOwner ?? (computation.runOwner = makeOwner(computation.parentOwner));
+  cleanupOwnerContents(runOwner);
   computation.state = "running";
   activeTracker = { computation: computation as Computation<unknown>, sources: nextSources };
   currentOwner = runOwner;
@@ -463,7 +491,10 @@ function runComputation<T>(computation: Computation<T>): void {
   let thrown: unknown;
   let didThrow = false;
   try {
-    result = computation.compute(computation.hasValue ? computation.value : undefined, controller.signal);
+    result = computation.compute(
+      computation.hasValue ? computation.value : undefined,
+      controller?.signal ?? EMPTY_ABORT_SIGNAL
+    );
   } catch (error) {
     didThrow = true;
     thrown = error;
@@ -526,36 +557,57 @@ function updateComputation(computation: Computation<unknown>): void {
   if (computation.state === "running") throw new Error("Mite: circular reactive dependency detected.");
 
   const wasCheck = computation.state === "check";
+  let pendingCount = 0;
+  let singlePending: SignalNode<unknown> | undefined;
+  let pendingDependenciesMatch = true;
+
   for (const source of computation.sources) {
     if (isComputation(source)) updateComputation(source);
+    if (source.kind !== "signal" || !source.pending) continue;
+
+    pendingCount++;
+    singlePending = source;
+    if (computation.pendingDependencies.get(source) !== source.pendingPromise) {
+      pendingDependenciesMatch = false;
+    }
   }
 
-  const pendingSources = [...computation.sources].filter(
-    (source): source is SignalNode<unknown> => source.kind === "signal" && source.pending
-  );
-  if (pendingSources.length > 0) {
-    const nextPendingDependencies = new Map<SignalNode<unknown>, Promise<unknown>>();
-    for (const source of pendingSources) {
-      nextPendingDependencies.set(source, source.pendingPromise ?? new Promise<never>(() => {}));
-    }
-    const samePendingDependencies = nextPendingDependencies.size === computation.pendingDependencies.size &&
-      [...nextPendingDependencies].every(([source, promise]) => computation.pendingDependencies.get(source) === promise);
-
+  if (pendingCount > 0) {
+    const samePendingDependencies = pendingDependenciesMatch &&
+      pendingCount === computation.pendingDependencies.size;
     let pendingPromise: Promise<unknown>;
+
     if (samePendingDependencies && computation.pendingInput) {
       pendingPromise = computation.pendingInput;
-    } else if (nextPendingDependencies.size === 1) {
-      pendingPromise = nextPendingDependencies.values().next().value as Promise<unknown>;
+    } else if (pendingCount === 1) {
+      pendingPromise = singlePending!.pendingPromise ?? new Promise<never>(() => {});
+      computation.pendingDependencies.clear();
+      computation.pendingDependencies.set(singlePending!, pendingPromise);
     } else {
-      pendingPromise = Promise.all([...nextPendingDependencies.values()]);
+      const pendingPromises: Promise<unknown>[] = [];
+      computation.pendingDependencies.clear();
+      for (const source of computation.sources) {
+        if (source.kind !== "signal" || !source.pending) continue;
+        const promise = source.pendingPromise ?? new Promise<never>(() => {});
+        computation.pendingDependencies.set(source, promise);
+        pendingPromises.push(promise);
+      }
+      pendingPromise = Promise.all(pendingPromises);
     }
-    computation.pendingDependencies = nextPendingDependencies;
+
     computation.state = "clean";
     setPending(computation, true, pendingPromise);
     return;
   }
 
-  const changed = [...computation.sources].some(source => computation.sourceVersions.get(source) !== source.version);
+  computation.pendingDependencies.clear();
+  let changed = false;
+  for (const source of computation.sources) {
+    if (computation.sourceVersions.get(source) !== source.version) {
+      changed = true;
+      break;
+    }
+  }
   if (wasCheck && !changed) {
     computation.state = "clean";
     if (computation.pending) {
@@ -582,6 +634,7 @@ function createComputation<T>(
     hasValue: false,
     equals,
     sources: new Set(),
+    nextSources: new Set(),
     sourceVersions: new Map(),
     observers: new Set(),
     version: 0,
@@ -602,6 +655,7 @@ function createComputation<T>(
     parentOwner: currentOwner,
     runOwner: null,
     waiters: new Set(),
+    queued: false,
     ...(name === undefined ? {} : { name })
   };
   currentOwner?.computations.add(computation as Computation<unknown>);
@@ -728,15 +782,26 @@ export function flush(): void {
   flushing = true;
   let passes = 0;
   try {
-    while (effectQueue.size > 0) {
+    while (effectQueueIndex < effectQueue.length) {
       if (++passes > 10_000) throw new Error("Mite: reactive update loop exceeded 10,000 flush passes.");
-      const current = [...effectQueue];
-      effectQueue.clear();
-      for (const computation of current) updateComputation(computation);
+      const passEnd = effectQueue.length;
+      while (effectQueueIndex < passEnd) {
+        const computation = effectQueue[effectQueueIndex++]!;
+        computation.queued = false;
+        updateComputation(computation);
+      }
     }
   } finally {
+    const remaining = effectQueue.length - effectQueueIndex;
+    if (remaining > 0) {
+      for (let index = 0; index < remaining; index++) {
+        effectQueue[index] = effectQueue[effectQueueIndex + index]!;
+      }
+    }
+    effectQueue.length = remaining;
+    effectQueueIndex = 0;
     flushing = false;
-    if (effectQueue.size > 0) scheduleFlush();
+    if (effectQueue.length > 0) scheduleFlush();
   }
 }
 

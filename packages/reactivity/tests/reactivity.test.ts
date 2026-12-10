@@ -31,6 +31,25 @@ describe("$state and $derived", () => {
     expect(doubled.value).toBe(10);
   });
 
+  it("reuses dynamic dependencies without retaining stale subscriptions", () => {
+    const useFirst = $state(true);
+    const first = $state(1);
+    const second = $state(2);
+    const values: number[] = [];
+    const selected = $derived(() => useFirst.value ? first.value : second.value);
+
+    $effect(() => { values.push(selected.value); });
+    flush();
+    useFirst.value = false;
+    flush();
+    first.value = 10;
+    flush();
+    second.value = 20;
+    flush();
+
+    expect(values).toEqual([1, 2, 20]);
+  });
+
   it("does not notify downstream computations when a memo result is equal", () => {
     const count = $state(2);
     const parity = $derived(() => count.value % 2);
@@ -123,6 +142,30 @@ describe("async derived graph", () => {
     expect(await second).toBe(20);
     expect(result.value).toBe(20);
     expect(result.pending).toBe(false);
+  });
+
+  it("aborts the previous async generation when its source changes", async () => {
+    const source = $state(0);
+    const signals: AbortSignal[] = [];
+    const releases = new Map<number, (value: number) => void>();
+    const value = $derived((_previous, signal) => {
+      const current = source.value;
+      signals.push(signal);
+      return new Promise<number>(resolvePromise => releases.set(current, resolvePromise));
+    });
+
+    const first = value.wait();
+    expect(signals[0]?.aborted).toBe(false);
+
+    source.value = 1;
+    const second = value.wait();
+    expect(signals[0]?.aborted).toBe(true);
+    expect(signals[1]?.aborted).toBe(false);
+
+    releases.get(0)?.(0);
+    releases.get(1)?.(1);
+    await expect(second).resolves.toBe(1);
+    await expect(first).resolves.toBe(1);
   });
 
   it("wakes existing downstream waiters when a pending request is superseded", async () => {

@@ -6,11 +6,15 @@ Run from the workspace root:
 pnpm bench
 ```
 
+The script uses `vitest bench --run`, so it exits after the report instead of entering watch mode.
+
 Or from this package:
 
 ```sh
 pnpm bench
 ```
+
+The script uses `vitest bench --run`, so it exits after the report instead of entering watch mode.
 
 The benchmark compares Mite's public reactive primitives with `@solidjs/signals@2.0.5`, the standalone reactive core that powers Solid 2.0.
 
