@@ -101,6 +101,65 @@ describe("$state and $derived", () => {
 
     expect(values).toEqual(["1:2", "3:4"]);
   });
+  it("coalesces nested batch writes into one notification", () => {
+    const count = $state(0);
+    const seen: number[] = [];
+
+    $effect(() => { seen.push(count.value); });
+    flush();
+
+    batch(() => {
+      count.value = 1;
+      count.value = 2;
+      batch(() => {
+        count.value = 3;
+        count.value = 4;
+      });
+      expect(seen).toEqual([0]);
+      expect(count.value).toBe(4);
+    });
+
+    flush();
+    expect(seen).toEqual([0, 4]);
+  });
+
+  it("keeps derived reads current inside a batch", () => {
+    const count = $state(1);
+    const doubled = $derived(() => count.value * 2);
+    const seen: number[] = [];
+
+    $effect(() => { seen.push(doubled.value); });
+    flush();
+
+    batch(() => {
+      count.value = 2;
+      expect(doubled.value).toBe(4);
+      count.value = 3;
+      expect(doubled.value).toBe(6);
+      expect(seen).toEqual([2]);
+    });
+
+    flush();
+    expect(seen).toEqual([2, 6]);
+  });
+
+  it("flushes coalesced notifications when a batch callback throws", () => {
+    const count = $state(0);
+    const seen: number[] = [];
+    const failure = new Error("batch failed");
+
+    $effect(() => { seen.push(count.value); });
+    flush();
+
+    expect(() => batch(() => {
+      count.value = 7;
+      throw failure;
+    })).toThrow(failure);
+
+    flush();
+    expect(seen).toEqual([0, 7]);
+  });
+
   it("supports state values that are objects but only tracks whole-value replacement", () => {
     const state = $state({ name: "Ada" });
     const names: string[] = [];

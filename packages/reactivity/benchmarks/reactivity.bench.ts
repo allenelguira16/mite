@@ -3,11 +3,11 @@ import {
   $derived,
   $effect,
   $state,
-  $store,
   batch as miteBatch,
   createRoot as createMiteRoot,
   flush as flushMite
-} from "../src/reactivity/index.js";
+} from "../dist/reactivity/graph.js";
+import { $store } from "../dist/reactivity/store.js";
 import {
   createEffect as createSolidEffect,
   createMemo as createSolidMemo,
@@ -17,6 +17,10 @@ import {
   flush as flushSolid,
   resolve as resolveSolid
 } from "@solidjs/signals";
+
+// Cache the module-runner export getter once, outside the timed operations.
+const flushMiteNow = flushMite;
+const flushSolidNow = flushSolid;
 
 type Fixture = {
   step: (value: number) => number;
@@ -42,7 +46,7 @@ function createMiteMemoFixture(chainLength = 1): Fixture {
     return {
       step(value: number) {
         source.value = value;
-        flushMite();
+        flushMiteNow();
         return current.value;
       },
       dispose
@@ -63,7 +67,7 @@ function createSolidMemoFixture(chainLength = 1): Fixture {
     return {
       step(value: number) {
         setSource(value);
-        flushSolid();
+        flushSolidNow();
         return current();
       },
       dispose
@@ -80,12 +84,12 @@ function createMiteFanoutFixture(dependentCount: number): Fixture {
         sinks[index] = source.value + index;
       });
     }
-    flushMite();
+    flushMiteNow();
 
     return {
       step(value: number) {
         source.value = value;
-        flushMite();
+        flushMiteNow();
         return sinks[dependentCount - 1] ?? 0;
       },
       dispose
@@ -107,12 +111,12 @@ function createSolidFanoutFixture(dependentCount: number): Fixture {
         }
       );
     }
-    flushSolid();
+    flushSolidNow();
 
     return {
       step(value: number) {
         setSource(value);
-        flushSolid();
+        flushSolidNow();
         return sinks[dependentCount - 1] ?? 0;
       },
       dispose
@@ -128,12 +132,12 @@ function createMiteStoreFixture(): Fixture {
     $effect(() => {
       observed = store.user.visits;
     });
-    flushMite();
+    flushMiteNow();
 
     return {
       step(value: number) {
         store.user.visits = value;
-        flushMite();
+        flushMiteNow();
         return observed;
       },
       dispose
@@ -152,14 +156,14 @@ function createSolidStoreFixture(): Fixture {
         observed = value;
       }
     );
-    flushSolid();
+    flushSolidNow();
 
     return {
       step(value: number) {
         setStore(draft => {
           draft.user.visits = value;
         });
-        flushSolid();
+        flushSolidNow();
         return observed;
       },
       dispose
@@ -173,7 +177,7 @@ function createMiteBatchFixture(writeCount: number): Fixture {
     $effect(() => {
       observed = source.value;
     });
-    flushMite();
+    flushMiteNow();
 
     return {
       step(value: number) {
@@ -182,7 +186,7 @@ function createMiteBatchFixture(writeCount: number): Fixture {
             source.value = value + index;
           }
         });
-        flushMite();
+        flushMiteNow();
         return observed;
       },
       dispose
@@ -200,7 +204,7 @@ function createSolidBatchFixture(writeCount: number): Fixture {
         observed = value;
       }
     );
-    flushSolid();
+    flushSolidNow();
 
     return {
       step(value: number) {
@@ -208,7 +212,7 @@ function createSolidBatchFixture(writeCount: number): Fixture {
         for (let index = 0; index < writeCount; index++) {
           setSource(value + index);
         }
-        flushSolid();
+        flushSolidNow();
         return observed;
       },
       dispose
@@ -229,7 +233,7 @@ async function createMiteAsyncFixture(): Promise<AsyncFixture> {
       ready: doubled.wait(),
       async step(value: number) {
         source.value = value;
-        flushMite();
+        flushMiteNow();
         return doubled.wait();
       },
       dispose
@@ -251,7 +255,7 @@ async function createSolidAsyncFixture(): Promise<AsyncFixture> {
       ready: resolveSolid(() => doubled()),
       async step(value: number) {
         setSource(value);
-        flushSolid();
+        flushSolidNow();
         return resolveSolid(() => doubled());
       },
       dispose

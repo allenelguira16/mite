@@ -25,7 +25,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.bench.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "bench": "vitest bench --run"
+    "bench": "pnpm build && vitest bench --run"
   },
   "devDependencies": {
     "@solidjs/signals": "2.0.5",

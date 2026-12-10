@@ -6,7 +6,7 @@ Run from the workspace root:
 pnpm bench
 ```
 
-The script uses `vitest bench --run`, so it exits after the report instead of entering watch mode.
+The benchmark script builds the package first and imports the generated `dist` files, then runs `vitest bench --run` so the command exits after the report instead of entering watch mode.
 
 Or from this package:
 
@@ -29,7 +29,7 @@ We intentionally import `@solidjs/signals` instead of `solid-js` in the Node ben
 | 100 writes + flush | Multiple writes grouped into one reactive commit |
 | Async memo | Source invalidation, Promise settlement, and reading the settled result |
 
-Fixtures are created before timed iterations and disposed after each comparison. `bench.compare()` interleaves implementations to reduce order bias. The work is DOM-free and excludes compiler, renderer, and hydration costs.
+Fixtures are created before timed iterations and disposed after each comparison. `bench.compare()` interleaves implementations to reduce order bias. The work is DOM-free and excludes compiler, renderer, and hydration costs. Mite is benchmarked from its generated package output rather than Vitest-transformed TypeScript source.
 
 ## Interpreting results
 

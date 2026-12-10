@@ -134,6 +134,7 @@ let flushing = false;
 const effectQueue: Computation<unknown>[] = [];
 let effectQueueIndex = 0;
 const invalidationStack: Computation<unknown>[] = [];
+const batchedSources = new Set<SignalNode<unknown>>();
 let invalidating = false;
 
 function makeOwner(parent: Owner | null): Owner {
@@ -216,8 +217,15 @@ function invalidatePendingRun<T>(computation: Computation<T>): void {
 
 function markCheck(source: GraphNode): void {
   if (source.observers.size === 0) return;
-  for (const observer of source.observers) invalidationStack.push(observer);
-  if (invalidating) return;
+
+  // A computation that has already pulled this exact source version is
+  // current. This matters when a memo is read partway through a batch.
+  for (const observer of source.observers) {
+    if (observer.state !== "clean") continue;
+    if (observer.sourceVersions.get(source) === source.version) continue;
+    invalidationStack.push(observer);
+  }
+  if (invalidating || invalidationStack.length === 0) return;
 
   invalidating = true;
   try {
@@ -228,7 +236,11 @@ function markCheck(source: GraphNode): void {
       computation.state = "check";
       invalidatePendingRun(computation);
       if (computation.kind === "effect") scheduleEffect(computation);
-      for (const observer of computation.observers) invalidationStack.push(observer);
+      // Once this node is marked, its downstream graph must be checked even
+      // though this memo has not been pulled and its output version is stable.
+      for (const observer of computation.observers) {
+        if (observer.state === "clean") invalidationStack.push(observer);
+      }
     }
   } finally {
     invalidationStack.length = 0;
@@ -243,7 +255,8 @@ function commitSignal<T>(node: SignalNode<T>, next: T): T {
 
   node.value = next;
   node.version++;
-  markCheck(node);
+  if (batchDepth > 0) batchedSources.add(node as SignalNode<unknown>);
+  else markCheck(node);
   return next;
 }
 
@@ -569,7 +582,9 @@ function runComputation<T>(computation: Computation<T>): void {
 }
 
 function updateComputation(computation: Computation<unknown>): void {
-  if (computation.state === "disposed" || computation.state === "clean") return;
+  if (computation.state === "disposed") return;
+  const wasClean = computation.state === "clean";
+  if (wasClean && batchDepth === 0) return;
   if (computation.state === "running") throw new Error("Mite: circular reactive dependency detected.");
 
   const wasCheck = computation.state === "check";
@@ -624,7 +639,7 @@ function updateComputation(computation: Computation<unknown>): void {
       break;
     }
   }
-  if (wasCheck && !changed) {
+  if ((wasCheck || wasClean) && !changed) {
     computation.state = "clean";
     if (computation.pending) {
       setPending(computation, false);
@@ -794,7 +809,11 @@ export function batch<T>(fn: () => T): T {
     return fn();
   } finally {
     batchDepth--;
-    if (batchDepth === 0) scheduleFlush();
+    if (batchDepth === 0) {
+      for (const source of batchedSources) markCheck(source);
+      batchedSources.clear();
+      scheduleFlush();
+    }
   }
 }
 
