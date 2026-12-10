@@ -143,6 +143,25 @@ describe("$state and $derived", () => {
     expect(seen).toEqual([2, 6]);
   });
 
+  it("preserves an async memo's pending state when read in an unrelated batch", async () => {
+    const unrelated = $state(0);
+    let release!: (value: number) => void;
+    const remote = $derived(() => new Promise<number>(resolvePromise => {
+      release = resolvePromise;
+    }));
+
+    expect(remote.pending).toBe(true);
+    batch(() => {
+      unrelated.value++;
+      expect(remote.pending).toBe(true);
+    });
+    expect(remote.pending).toBe(true);
+
+    release(42);
+    await expect(remote.wait()).resolves.toBe(42);
+    expect(remote.pending).toBe(false);
+  });
+
   it("flushes coalesced notifications when a batch callback throws", () => {
     const count = $state(0);
     const seen: number[] = [];

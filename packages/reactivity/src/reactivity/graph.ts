@@ -641,7 +641,9 @@ function updateComputation(computation: Computation<unknown>): void {
   }
   if ((wasCheck || wasClean) && !changed) {
     computation.state = "clean";
-    if (computation.pending) {
+    // A clean async memo may be pending on its own result. A batch read must
+    // not clear that pending state merely because its dependencies are current.
+    if (wasCheck && computation.pending) {
       setPending(computation, false);
       resolveWaiters(computation);
     }
