@@ -314,7 +314,6 @@ function createMiteDirectWriteOnlyFixture(writeCount: number): Fixture {
   });
 }
 
-
 type PlainWriteFixture = {
   step(value: number): number;
 };
@@ -340,13 +339,14 @@ function createPlainAccessorFixture(writeCount: number): PlainWriteFixture {
 }
 
 function createPlainMethodFixture(writeCount: number, cacheSetter: boolean): PlainWriteFixture {
-  const state = {
+  let state!: { value: number; set(next: number): void };
+  state = {
     value: 0,
-    set(next: number) {
+    set: (next: number) => {
       state.value = next;
     }
   };
-  const set = state.set.bind(state);
+  const set = state.set;
   return {
     step(value: number) {
       if (cacheSetter) {
@@ -619,7 +619,6 @@ test("1,000 writes without observers: batched vs unbatched", async ({ bench }) =
     direct.dispose();
   }
 });
-
 
 test("1,000 plain JavaScript writes: accessor vs method vs data property", async ({ bench }) => {
   const accessor = createPlainAccessorFixture(1_000);
