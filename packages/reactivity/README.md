@@ -97,8 +97,8 @@ Effects created inside `createRoot` are owned by that root and are disposed with
 
 ## Scheduling and graph behavior
 
-- Writes update their source immediately and mark downstream computations for checking. A direct `.value` read after a write sees the new value.
-- Effects flush in a microtask. `batch(fn)` groups writes; `flush()` drains queued effects synchronously.
+- Writes update their source and version immediately. Outside a batch, downstream computations are invalidated immediately; inside `batch(fn)`, invalidation is coalesced until the outermost batch exits.
+- Derived reads inside a batch validate their dependencies on demand, so they still return the latest value. Effects flush in a microtask; `flush()` drains queued effects synchronously.
 - Derived nodes are pulled when read. Their dependencies are updated first, which prevents a downstream effect from observing a half-updated chain.
 - A derived node compares its previous and next values. Equal results stop propagation through that branch.
 - Dependency edges are replaced on every recomputation, so conditional reads do not leave stale subscriptions.
