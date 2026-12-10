@@ -27,6 +27,8 @@ We intentionally import `@solidjs/signals` instead of `solid-js` in the Node ben
 | 100 / 1,000 effects | One source update fanning out to many dependent effects |
 | Deep store update | Nested property write and notification of one dependent effect |
 | 1 / 10 / 100 / 1,000 writes + flush | Batch overhead and write-count scaling with one dependent effect |
+| 1,000 writes without observers | State-write overhead without graph fan-out |
+| 1,000 writes with `equals: false` | Comparator overhead versus write/notification overhead |
 | Async memo | Source invalidation, Promise settlement, and reading the settled result |
 
 Fixtures are created before timed iterations and disposed after each comparison. `bench.compare()` interleaves implementations to reduce order bias. The work is DOM-free and excludes compiler, renderer, and hydration costs. Mite is benchmarked from its generated package output rather than Vitest-transformed TypeScript source.
@@ -38,6 +40,7 @@ Fixtures are created before timed iterations and disposed after each comparison.
 - Do not compare browser and Node measurements.
 - The Mite/Solid store APIs have different write shapes (direct proxy mutation vs draft callback); the benchmark includes those public API costs.
 - Batch semantics also differ: Mite exposes each write immediately and may need to re-invalidate after an in-batch derived read; Solid stages signal writes for its update flush. The batch scaling cases are therefore an end-to-end API comparison, not an isolated measurement of queue-drain cost.
+- The 1,000-write diagnostic cases separate writes with no observers from writes that notify one effect, and compare default equality with `equals: false` to help locate per-write costs.
 - Async numbers include Promise and scheduler costs. They are a separate workload and should not be compared directly with synchronous cases.
 
 The Solid 2.0.5 reactive-core package declares Node.js `>=22.12.0`; use Node 22.12 or newer to run the comparison. The published Mite runtime itself remains compatible with Node 18 or newer.

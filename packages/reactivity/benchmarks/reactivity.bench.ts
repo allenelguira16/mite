@@ -171,9 +171,9 @@ function createSolidStoreFixture(): Fixture {
     };
   });
 }
-function createMiteBatchFixture(writeCount: number): Fixture {
+function createMiteBatchFixture(writeCount: number, equals: false | undefined = undefined): Fixture {
   return createMiteRoot(dispose => {
-    const source = $state(0);
+    const source = $state(0, equals === false ? { equals: false } : {});
     let observed = 0;
     $effect(() => {
       observed = source.value;
@@ -195,9 +195,9 @@ function createMiteBatchFixture(writeCount: number): Fixture {
   });
 }
 
-function createSolidBatchFixture(writeCount: number): Fixture {
+function createSolidBatchFixture(writeCount: number, equals: false | undefined = undefined): Fixture {
   return createSolidRoot(dispose => {
-    const [source, setSource] = createSolidSignal(0);
+    const [source, setSource] = createSolidSignal(0, equals === false ? { equals: false } : undefined);
     let observed = 0;
     createSolidEffect(
       () => source(),
@@ -215,6 +215,39 @@ function createSolidBatchFixture(writeCount: number): Fixture {
         }
         flushSolidNow();
         return observed;
+      },
+      dispose
+    };
+  });
+}
+
+function createMiteBatchWriteOnlyFixture(writeCount: number, equals: false | undefined = undefined): Fixture {
+  return createMiteRoot(dispose => {
+    const source = $state(0, equals === false ? { equals: false } : {});
+    return {
+      step(value: number) {
+        miteBatchNow(() => {
+          for (let index = 0; index < writeCount; index++) {
+            source.value = value + index;
+          }
+        });
+        return source.peek();
+      },
+      dispose
+    };
+  });
+}
+
+function createSolidBatchWriteOnlyFixture(writeCount: number, equals: false | undefined = undefined): Fixture {
+  return createSolidRoot(dispose => {
+    const [source, setSource] = createSolidSignal(0, equals === false ? { equals: false } : undefined);
+    return {
+      step(value: number) {
+        for (let index = 0; index < writeCount; index++) {
+          setSource(value + index);
+        }
+        flushSolidNow();
+        return source();
       },
       dispose
     };
@@ -353,6 +386,54 @@ for (const writeCount of [1, 10, 100, 1_000]) {
     }
   });
 }
+
+test("1,000 batched writes without observers (Object.is)", async ({ bench }) => {
+  const mite = createMiteBatchWriteOnlyFixture(1_000);
+  const solid = createSolidBatchWriteOnlyFixture(1_000);
+  let miteValue = 0;
+  let solidValue = 0;
+  try {
+    await bench.compare(
+      bench("Mite", () => mite.step(miteValue += 1_000)),
+      bench("Solid 2.0", () => solid.step(solidValue += 1_000))
+    );
+  } finally {
+    mite.dispose();
+    solid.dispose();
+  }
+});
+
+test("1,000 batched writes without observers (equals: false)", async ({ bench }) => {
+  const mite = createMiteBatchWriteOnlyFixture(1_000, false);
+  const solid = createSolidBatchWriteOnlyFixture(1_000, false);
+  let miteValue = 0;
+  let solidValue = 0;
+  try {
+    await bench.compare(
+      bench("Mite", () => mite.step(miteValue += 1_000)),
+      bench("Solid 2.0", () => solid.step(solidValue += 1_000))
+    );
+  } finally {
+    mite.dispose();
+    solid.dispose();
+  }
+});
+
+test("1,000 batched writes + one effect (equals: false)", async ({ bench }) => {
+  const mite = createMiteBatchFixture(1_000, false);
+  const solid = createSolidBatchFixture(1_000, false);
+  let miteValue = 0;
+  let solidValue = 0;
+  try {
+    await bench.compare(
+      bench("Mite", () => mite.step(miteValue += 1_000)),
+      bench("Solid 2.0", () => solid.step(solidValue += 1_000))
+    );
+  } finally {
+    mite.dispose();
+    solid.dispose();
+  }
+});
 
 test("async memo: invalidate -> settle -> read", async ({ bench }) => {
   const mite = await createMiteAsyncFixture();
