@@ -314,6 +314,67 @@ function createMiteDirectWriteOnlyFixture(writeCount: number): Fixture {
   });
 }
 
+
+type PlainWriteFixture = {
+  step(value: number): number;
+};
+
+function createPlainAccessorFixture(writeCount: number): PlainWriteFixture {
+  let current = 0;
+  const state = {
+    get value() {
+      return current;
+    },
+    set value(next: number) {
+      current = next;
+    }
+  };
+  return {
+    step(value: number) {
+      for (let index = 0; index < writeCount; index++) {
+        state.value = value + index;
+      }
+      return current;
+    }
+  };
+}
+
+function createPlainMethodFixture(writeCount: number, cacheSetter: boolean): PlainWriteFixture {
+  const state = {
+    value: 0,
+    set(next: number) {
+      state.value = next;
+    }
+  };
+  const set = state.set.bind(state);
+  return {
+    step(value: number) {
+      if (cacheSetter) {
+        for (let index = 0; index < writeCount; index++) {
+          set(value + index);
+        }
+      } else {
+        for (let index = 0; index < writeCount; index++) {
+          state.set(value + index);
+        }
+      }
+      return state.value;
+    }
+  };
+}
+
+function createPlainDataPropertyFixture(writeCount: number): PlainWriteFixture {
+  const state = { value: 0 };
+  return {
+    step(value: number) {
+      for (let index = 0; index < writeCount; index++) {
+        state.value = value + index;
+      }
+      return state.value;
+    }
+  };
+}
+
 async function createMiteAsyncFixture(): Promise<AsyncFixture> {
   const fixture = createMiteRoot(dispose => {
     const source = $state(0);
@@ -557,6 +618,32 @@ test("1,000 writes without observers: batched vs unbatched", async ({ bench }) =
     batched.dispose();
     direct.dispose();
   }
+});
+
+
+test("1,000 plain JavaScript writes: accessor vs method vs data property", async ({ bench }) => {
+  const accessor = createPlainAccessorFixture(1_000);
+  const method = createPlainMethodFixture(1_000, false);
+  const data = createPlainDataPropertyFixture(1_000);
+  let accessorValue = 0;
+  let methodValue = 0;
+  let dataValue = 0;
+  await bench.compare(
+    bench("Plain accessor", () => accessor.step(accessorValue += 1_000)),
+    bench("Plain method lookup", () => method.step(methodValue += 1_000)),
+    bench("Plain data property", () => data.step(dataValue += 1_000))
+  );
+});
+
+test("1,000 plain JavaScript writes: cached vs looked-up method", async ({ bench }) => {
+  const cached = createPlainMethodFixture(1_000, true);
+  const lookedUp = createPlainMethodFixture(1_000, false);
+  let cachedValue = 0;
+  let lookedUpValue = 0;
+  await bench.compare(
+    bench("Cached plain method", () => cached.step(cachedValue += 1_000)),
+    bench("Plain method lookup", () => lookedUp.step(lookedUpValue += 1_000))
+  );
 });
 
 test("async memo: invalidate -> settle -> read", async ({ bench }) => {
