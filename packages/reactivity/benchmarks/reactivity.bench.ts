@@ -21,6 +21,7 @@ import {
 // Cache the module-runner export getter once, outside the timed operations.
 const flushMiteNow = flushMite;
 const flushSolidNow = flushSolid;
+const miteBatchNow = miteBatch;
 
 type Fixture = {
   step: (value: number) => number;
@@ -181,7 +182,7 @@ function createMiteBatchFixture(writeCount: number): Fixture {
 
     return {
       step(value: number) {
-        miteBatch(() => {
+        miteBatchNow(() => {
           for (let index = 0; index < writeCount; index++) {
             source.value = value + index;
           }

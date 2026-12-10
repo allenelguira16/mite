@@ -22,7 +22,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.bench.json",
+    "typecheck": "pnpm build && tsc --noEmit && tsc --noEmit -p tsconfig.bench.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "bench": "pnpm build && vitest bench --run"
