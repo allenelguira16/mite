@@ -261,12 +261,18 @@ function createMiteStateSetBatchWriteOnlyFixture(
 ): Fixture {
   return createMiteRoot(dispose => {
     const source = $state(0);
-    const set = cacheSetter ? source.set : (next: number) => source.set(next);
+    const set = source.set;
     return {
       step(value: number) {
         miteBatchNow(() => {
-          for (let index = 0; index < writeCount; index++) {
-            set(value + index);
+          if (cacheSetter) {
+            for (let index = 0; index < writeCount; index++) {
+              set(value + index);
+            }
+          } else {
+            for (let index = 0; index < writeCount; index++) {
+              source.set(value + index);
+            }
           }
         });
         return source.peek();
@@ -505,7 +511,7 @@ test("1,000 batched writes: StateRef.value vs StateRef.set", async ({ bench }) =
   }
 });
 
-test("1,000 batched writes: cached vs property-looked-up StateRef.set", async ({ bench }) => {
+test("1,000 batched writes: cached vs direct StateRef.set call", async ({ bench }) => {
   const cached = createMiteStateSetBatchWriteOnlyFixture(1_000, true);
   const lookedUp = createMiteStateSetBatchWriteOnlyFixture(1_000, false);
   let cachedValue = 0;
@@ -513,7 +519,7 @@ test("1,000 batched writes: cached vs property-looked-up StateRef.set", async ({
   try {
     await bench.compare(
       bench("Cached StateRef.set", () => cached.step(cachedValue += 1_000)),
-      bench("StateRef.set lookup", () => lookedUp.step(lookedUpValue += 1_000))
+      bench("source.set(next)", () => lookedUp.step(lookedUpValue += 1_000))
     );
   } finally {
     cached.dispose();
