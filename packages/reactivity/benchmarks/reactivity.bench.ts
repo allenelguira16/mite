@@ -225,14 +225,17 @@ function createSolidBatchFixture(writeCount: number, equals: false | undefined =
 function createMiteBatchWriteOnlyFixture(writeCount: number, equals: false | undefined = undefined): Fixture {
   return createMiteRoot(dispose => {
     const source = $state(0, equals === false ? { equals: false } : {});
+    const peek = source.peek;
     return {
       step(value: number) {
+        let checksum = 0;
         miteBatchNow(() => {
           for (let index = 0; index < writeCount; index++) {
             source.value = value + index;
+            checksum = Math.imul(checksum ^ peek(), 16_777_619);
           }
         });
-        return source.peek();
+        return checksum;
       },
       dispose
     };
@@ -262,20 +265,24 @@ function createMiteStateSetBatchWriteOnlyFixture(
   return createMiteRoot(dispose => {
     const source = $state(0);
     const set = source.set;
+    const peek = source.peek;
     return {
       step(value: number) {
+        let checksum = 0;
         miteBatchNow(() => {
           if (cacheSetter) {
             for (let index = 0; index < writeCount; index++) {
               set(value + index);
+              checksum = Math.imul(checksum ^ peek(), 16_777_619);
             }
           } else {
             for (let index = 0; index < writeCount; index++) {
               source.set(value + index);
+              checksum = Math.imul(checksum ^ peek(), 16_777_619);
             }
           }
         });
-        return source.peek();
+        return checksum;
       },
       dispose
     };
@@ -285,14 +292,17 @@ function createMiteStateSetBatchWriteOnlyFixture(
 function createMiteCellBatchWriteOnlyFixture(writeCount: number): Fixture {
   return createMiteRoot(dispose => {
     const cell = createReactiveCell(0);
+    const peek = cell.peek;
     return {
       step(value: number) {
+        let checksum = 0;
         miteBatchNow(() => {
           for (let index = 0; index < writeCount; index++) {
             cell.write(value + index);
+            checksum = Math.imul(checksum ^ peek(), 16_777_619);
           }
         });
-        return cell.peek();
+        return checksum;
       },
       dispose
     };
@@ -330,10 +340,12 @@ function createPlainAccessorFixture(writeCount: number): PlainWriteFixture {
   };
   return {
     step(value: number) {
+      let checksum = 0;
       for (let index = 0; index < writeCount; index++) {
         state.value = value + index;
+        checksum = Math.imul(checksum ^ state.value, 16_777_619);
       }
-      return current;
+      return checksum;
     }
   };
 }
@@ -349,16 +361,19 @@ function createPlainMethodFixture(writeCount: number, cacheSetter: boolean): Pla
   const set = state.set;
   return {
     step(value: number) {
+      let checksum = 0;
       if (cacheSetter) {
         for (let index = 0; index < writeCount; index++) {
           set(value + index);
+          checksum = Math.imul(checksum ^ state.value, 16_777_619);
         }
       } else {
         for (let index = 0; index < writeCount; index++) {
           state.set(value + index);
+          checksum = Math.imul(checksum ^ state.value, 16_777_619);
         }
       }
-      return state.value;
+      return checksum;
     }
   };
 }
@@ -367,10 +382,12 @@ function createPlainDataPropertyFixture(writeCount: number): PlainWriteFixture {
   const state = { value: 0 };
   return {
     step(value: number) {
+      let checksum = 0;
       for (let index = 0; index < writeCount; index++) {
         state.value = value + index;
+        checksum = Math.imul(checksum ^ state.value, 16_777_619);
       }
-      return state.value;
+      return checksum;
     }
   };
 }
@@ -620,7 +637,7 @@ test("1,000 writes without observers: batched vs unbatched", async ({ bench }) =
   }
 });
 
-test("1,000 plain JavaScript writes: accessor vs method vs data property", async ({ bench }) => {
+test("1,000 observable plain JavaScript writes: accessor vs method vs data property", async ({ bench }) => {
   const accessor = createPlainAccessorFixture(1_000);
   const method = createPlainMethodFixture(1_000, false);
   const data = createPlainDataPropertyFixture(1_000);
@@ -634,7 +651,7 @@ test("1,000 plain JavaScript writes: accessor vs method vs data property", async
   );
 });
 
-test("1,000 plain JavaScript writes: cached vs looked-up method", async ({ bench }) => {
+test("1,000 observable plain JavaScript writes: cached vs looked-up method", async ({ bench }) => {
   const cached = createPlainMethodFixture(1_000, true);
   const lookedUp = createPlainMethodFixture(1_000, false);
   let cachedValue = 0;
