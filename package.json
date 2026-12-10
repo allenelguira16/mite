@@ -6,7 +6,8 @@
     "build": "pnpm -r --filter=\"./packages/**\" build",
     "lint": "oxlint",
     "format": "oxfmt",
-    "test": "pnpm -r --if-present test"
+    "test": "pnpm -r --if-present test",
+    "bench": "pnpm --filter @mite/reactivity bench"
   },
   "devDependencies": {
     "oxfmt": "^0.81.0",
