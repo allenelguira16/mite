@@ -3,6 +3,7 @@ import {
   $derived,
   $effect,
   $state,
+  createReactiveCell,
   batch as miteBatch,
   createRoot as createMiteRoot,
   flush as flushMite
@@ -254,6 +255,38 @@ function createSolidBatchWriteOnlyFixture(writeCount: number, equals: false | un
   });
 }
 
+function createMiteCellBatchWriteOnlyFixture(writeCount: number): Fixture {
+  return createMiteRoot(dispose => {
+    const cell = createReactiveCell(0);
+    return {
+      step(value: number) {
+        miteBatchNow(() => {
+          for (let index = 0; index < writeCount; index++) {
+            cell.write(value + index);
+          }
+        });
+        return cell.peek();
+      },
+      dispose
+    };
+  });
+}
+
+function createMiteDirectWriteOnlyFixture(writeCount: number): Fixture {
+  return createMiteRoot(dispose => {
+    const source = $state(0);
+    return {
+      step(value: number) {
+        for (let index = 0; index < writeCount; index++) {
+          source.value = value + index;
+        }
+        return source.peek();
+      },
+      dispose
+    };
+  });
+}
+
 async function createMiteAsyncFixture(): Promise<AsyncFixture> {
   const fixture = createMiteRoot(dispose => {
     const source = $state(0);
@@ -432,6 +465,38 @@ test("1,000 batched writes + one effect (equals: false)", async ({ bench }) => {
   } finally {
     mite.dispose();
     solid.dispose();
+  }
+});
+
+test("1,000 batched writes: StateRef accessor vs reactive-cell writer", async ({ bench }) => {
+  const state = createMiteBatchWriteOnlyFixture(1_000);
+  const cell = createMiteCellBatchWriteOnlyFixture(1_000);
+  let stateValue = 0;
+  let cellValue = 0;
+  try {
+    await bench.compare(
+      bench("StateRef.value", () => state.step(stateValue += 1_000)),
+      bench("ReactiveCell.write", () => cell.step(cellValue += 1_000))
+    );
+  } finally {
+    state.dispose();
+    cell.dispose();
+  }
+});
+
+test("1,000 writes without observers: batched vs unbatched", async ({ bench }) => {
+  const batched = createMiteBatchWriteOnlyFixture(1_000);
+  const direct = createMiteDirectWriteOnlyFixture(1_000);
+  let batchedValue = 0;
+  let directValue = 0;
+  try {
+    await bench.compare(
+      bench("Mite batch()", () => batched.step(batchedValue += 1_000)),
+      bench("Mite direct writes", () => direct.step(directValue += 1_000))
+    );
+  } finally {
+    batched.dispose();
+    direct.dispose();
   }
 });
 
