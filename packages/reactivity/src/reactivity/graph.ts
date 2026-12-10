@@ -853,9 +853,7 @@ export function $state<T = undefined>(initial?: T, options: StateOptions<T> = {}
     set value(next: T) {
       writeSignal(node, next);
     },
-    set(next: T) {
-      return writeSignal(node, next);
-    },
+    set: (next: T) => writeSignal(node, next),
     update(updater: (current: T) => T) {
       const next = updater(node.value);
       return writeSignal(node, next);

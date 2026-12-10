@@ -28,7 +28,8 @@ describe("$state and $derived", () => {
     $effect(() => { seen.push(value.value); });
     flush();
 
-    expect(value.set(2)).toBe(2);
+    const set = value.set;
+    expect(set(2)).toBe(2);
     flush();
     expect(value.value).toBe(2);
     expect(seen).toEqual([1, 2]);
