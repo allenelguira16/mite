@@ -65,6 +65,8 @@ interface SignalNode<T> extends GraphNode {
   value: T;
   equals: Equality<T>;
   pendingPromise: Promise<unknown> | null;
+  /** Batch generation used to enqueue this source at most once per batch. */
+  batchId: number;
 }
 
 type ComputationState = "clean" | "check" | "dirty" | "running" | "disposed";
@@ -88,7 +90,13 @@ interface Computation<T> extends GraphNode {
   equals: Equality<T>;
   sources: Set<GraphNode>;
   nextSources: Set<GraphNode>;
-  sourceVersions: Map<GraphNode, number>;
+  sourceVersions: Map<GraphNode, number> | null;
+  /** Fast paths for the common one-source and memo + pending-gate shapes. */
+  singleSource: GraphNode | null;
+  singleSourceVersion: number;
+  memoSource: Computation<unknown> | null;
+  memoSourceVersion: number;
+  memoHoldCellVersion: number;
   tracker: Tracker;
   pendingCell: SignalNode<boolean>;
   holdCell: SignalNode<boolean>;
@@ -134,7 +142,8 @@ let flushing = false;
 const effectQueue: Computation<unknown>[] = [];
 let effectQueueIndex = 0;
 const invalidationStack: Computation<unknown>[] = [];
-const batchedSources = new Set<SignalNode<unknown>>();
+const batchedSources: SignalNode<unknown>[] = [];
+let activeBatchId = 0;
 let invalidating = false;
 
 function makeOwner(parent: Owner | null): Owner {
@@ -177,7 +186,8 @@ function createSignalNode<T>(value: T, equals: Equality<T> = Object.is): SignalN
     observers: new Set(),
     version: 0,
     pending: false,
-    pendingPromise: null
+    pendingPromise: null,
+    batchId: 0
   };
 }
 
@@ -222,7 +232,15 @@ function markCheck(source: GraphNode): void {
   // current. This matters when a memo is read partway through a batch.
   for (const observer of source.observers) {
     if (observer.state !== "clean") continue;
-    if (observer.sourceVersions.get(source) === source.version) continue;
+    if (observer.memoSource === source) {
+      if (observer.memoSourceVersion === source.version) continue;
+    } else if (observer.memoSource?.holdCell === source) {
+      if (observer.memoHoldCellVersion === source.version) continue;
+    } else if (observer.singleSource === source) {
+      if (observer.singleSourceVersion === source.version) continue;
+    } else if (observer.sourceVersions?.get(source) === source.version) {
+      continue;
+    }
     invalidationStack.push(observer);
   }
   if (invalidating || invalidationStack.length === 0) return;
@@ -255,8 +273,14 @@ function commitSignal<T>(node: SignalNode<T>, next: T): T {
 
   node.value = next;
   node.version++;
-  if (batchDepth > 0) batchedSources.add(node as SignalNode<unknown>);
-  else markCheck(node);
+  if (batchDepth > 0) {
+    if (node.batchId !== activeBatchId) {
+      node.batchId = activeBatchId;
+      batchedSources.push(node as SignalNode<unknown>);
+    }
+  } else {
+    markCheck(node);
+  }
   return next;
 }
 
@@ -348,21 +372,53 @@ function clearError<T>(computation: Computation<T>): void {
 
 function replaceDependencies<T>(computation: Computation<T>, nextSources: Set<GraphNode>): void {
   const previousSources = computation.sources;
+  const hasSingleSource = nextSources.size === 1;
+  const hasMemoPair = nextSources.size === 2;
+  let singleSource: GraphNode | null = null;
+  let memoSource: Computation<unknown> | null = null;
+  let memoHoldCell: SignalNode<boolean> | null = null;
+
   for (const source of previousSources) {
     if (!nextSources.has(source)) source.observers.delete(computation as Computation<unknown>);
   }
   for (const source of nextSources) {
+    if (hasSingleSource) {
+      singleSource = source;
+    } else if (hasMemoPair) {
+      if (isComputation(source) && source.kind === "memo") memoSource = source;
+      else if (isSignalNode(source)) memoHoldCell = source;
+    }
     if (!previousSources.has(source)) source.observers.add(computation as Computation<unknown>);
   }
+
+  // A normal memo read tracks both its output and pending gate. Treat that
+  // pair as one direct dependency for the hot path.
+  if (!memoSource || memoHoldCell !== memoSource.holdCell) {
+    memoSource = null;
+    memoHoldCell = null;
+  }
+
+  computation.singleSource = singleSource;
+  computation.singleSourceVersion = singleSource?.version ?? 0;
+  computation.memoSource = memoSource;
+  computation.memoSourceVersion = memoSource?.version ?? 0;
+  computation.memoHoldCellVersion = memoHoldCell?.version ?? 0;
 
   computation.sources = nextSources;
   computation.nextSources = previousSources;
   computation.nextSources.clear();
   computation.tracker.sources = computation.nextSources;
 
+  // Direct dependency shapes use inline versions. Allocate the Map only for
+  // computations that really have an arbitrary multi-source dependency set.
   const versions = computation.sourceVersions;
-  versions.clear();
-  for (const source of computation.sources) versions.set(source, source.version);
+  if (singleSource || memoSource) {
+    versions?.clear();
+  } else {
+    const nextVersions = versions ?? (computation.sourceVersions = new Map<GraphNode, number>());
+    nextVersions.clear();
+    for (const source of computation.sources) nextVersions.set(source, source.version);
+  }
 }
 
 function cleanupOwnerContents(owner: Owner): void {
@@ -592,14 +648,33 @@ function updateComputation(computation: Computation<unknown>): void {
   let singlePending: SignalNode<unknown> | undefined;
   let pendingDependenciesMatch = true;
 
-  for (const source of computation.sources) {
-    if (isComputation(source)) updateComputation(source);
-    if (!isSignalNode(source) || !source.pending) continue;
+  const memoSource = computation.memoSource;
+  const singleSource = computation.singleSource;
+  if (memoSource) {
+    updateComputation(memoSource);
+    const holdCell = memoSource.holdCell;
+    if (holdCell.pending) {
+      pendingCount = 1;
+      singlePending = holdCell;
+      pendingDependenciesMatch = computation.pendingDependencies.get(holdCell) === holdCell.pendingPromise;
+    }
+  } else if (singleSource) {
+    if (isComputation(singleSource)) updateComputation(singleSource);
+    if (isSignalNode(singleSource) && singleSource.pending) {
+      pendingCount = 1;
+      singlePending = singleSource;
+      pendingDependenciesMatch = computation.pendingDependencies.get(singleSource) === singleSource.pendingPromise;
+    }
+  } else {
+    for (const source of computation.sources) {
+      if (isComputation(source)) updateComputation(source);
+      if (!isSignalNode(source) || !source.pending) continue;
 
-    pendingCount++;
-    singlePending = source;
-    if (computation.pendingDependencies.get(source) !== source.pendingPromise) {
-      pendingDependenciesMatch = false;
+      pendingCount++;
+      singlePending = source;
+      if (computation.pendingDependencies.get(source) !== source.pendingPromise) {
+        pendingDependenciesMatch = false;
+      }
     }
   }
 
@@ -633,10 +708,19 @@ function updateComputation(computation: Computation<unknown>): void {
 
   computation.pendingDependencies.clear();
   let changed = false;
-  for (const source of computation.sources) {
-    if (computation.sourceVersions.get(source) !== source.version) {
-      changed = true;
-      break;
+  if (memoSource) {
+    changed =
+      memoSource.version !== computation.memoSourceVersion ||
+      memoSource.holdCell.version !== computation.memoHoldCellVersion;
+  } else if (singleSource) {
+    changed = singleSource.version !== computation.singleSourceVersion;
+  } else {
+    const versions = computation.sourceVersions!;
+    for (const source of computation.sources) {
+      if (versions.get(source) !== source.version) {
+        changed = true;
+        break;
+      }
     }
   }
   if ((wasCheck || wasClean) && !changed) {
@@ -668,7 +752,12 @@ function createComputation<T>(
     equals,
     sources: new Set(),
     nextSources: new Set(),
-    sourceVersions: new Map(),
+    sourceVersions: null,
+    singleSource: null,
+    singleSourceVersion: 0,
+    memoSource: null,
+    memoSourceVersion: 0,
+    memoHoldCellVersion: 0,
     tracker: undefined as unknown as Tracker,
     observers: new Set(),
     version: 0,
@@ -806,14 +895,17 @@ export function $effect(effect: () => void | Cleanup, options: { name?: string }
 }
 
 export function batch<T>(fn: () => T): T {
+  if (batchDepth === 0) activeBatchId++;
   batchDepth++;
   try {
     return fn();
   } finally {
     batchDepth--;
     if (batchDepth === 0) {
-      for (const source of batchedSources) markCheck(source);
-      batchedSources.clear();
+      for (let index = 0; index < batchedSources.length; index++) {
+        markCheck(batchedSources[index]!);
+      }
+      batchedSources.length = 0;
       scheduleFlush();
     }
   }

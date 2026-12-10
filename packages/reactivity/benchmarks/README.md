@@ -26,7 +26,7 @@ We intentionally import `@solidjs/signals` instead of `solid-js` in the Node ben
 | 10-node memo chain | Dependency invalidation and recomputation through a derived chain |
 | 100 / 1,000 effects | One source update fanning out to many dependent effects |
 | Deep store update | Nested property write and notification of one dependent effect |
-| 100 writes + flush | Multiple writes grouped into one reactive commit |
+| 1 / 10 / 100 / 1,000 writes + flush | Batch overhead and write-count scaling with one dependent effect |
 | Async memo | Source invalidation, Promise settlement, and reading the settled result |
 
 Fixtures are created before timed iterations and disposed after each comparison. `bench.compare()` interleaves implementations to reduce order bias. The work is DOM-free and excludes compiler, renderer, and hydration costs. Mite is benchmarked from its generated package output rather than Vitest-transformed TypeScript source.

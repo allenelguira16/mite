@@ -336,21 +336,23 @@ test("deep store nested-property write + dependent effect", async ({ bench }) =>
   }
 });
 
-test("100 writes + one dependent effect (batched commit)", async ({ bench }) => {
-  const mite = createMiteBatchFixture(100);
-  const solid = createSolidBatchFixture(100);
-  let miteValue = 0;
-  let solidValue = 0;
-  try {
-    await bench.compare(
-      bench("Mite", () => mite.step(miteValue += 100)),
-      bench("Solid 2.0", () => solid.step(solidValue += 100))
-    );
-  } finally {
-    mite.dispose();
-    solid.dispose();
-  }
-});
+for (const writeCount of [1, 10, 100, 1_000]) {
+  test(`${writeCount} writes + one dependent effect (batched commit)`, async ({ bench }) => {
+    const mite = createMiteBatchFixture(writeCount);
+    const solid = createSolidBatchFixture(writeCount);
+    let miteValue = 0;
+    let solidValue = 0;
+    try {
+      await bench.compare(
+        bench("Mite", () => mite.step(miteValue += writeCount)),
+        bench("Solid 2.0", () => solid.step(solidValue += writeCount))
+      );
+    } finally {
+      mite.dispose();
+      solid.dispose();
+    }
+  });
+}
 
 test("async memo: invalidate -> settle -> read", async ({ bench }) => {
   const mite = await createMiteAsyncFixture();

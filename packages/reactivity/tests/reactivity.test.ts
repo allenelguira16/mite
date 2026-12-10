@@ -179,6 +179,43 @@ describe("$state and $derived", () => {
     expect(seen).toEqual([0, 7]);
   });
 
+  it("keeps memo chains current when read repeatedly inside a batch", () => {
+    const count = $state(1);
+    const first = $derived(() => count.value + 1);
+    const second = $derived(() => first.value + 1);
+
+    batch(() => {
+      count.value = 2;
+      expect(second.value).toBe(4);
+      count.value = 3;
+      expect(second.value).toBe(5);
+    });
+
+    expect(second.value).toBe(5);
+  });
+
+  it("reuses the batched-source queue across consecutive batches", () => {
+    const count = $state(0);
+    const seen: number[] = [];
+
+    $effect(() => { seen.push(count.value); });
+    flush();
+
+    batch(() => {
+      count.value = 1;
+      count.value = 2;
+    });
+    flush();
+
+    batch(() => {
+      count.value = 3;
+      count.value = 4;
+    });
+    flush();
+
+    expect(seen).toEqual([0, 2, 4]);
+  });
+
   it("supports state values that are objects but only tracks whole-value replacement", () => {
     const state = $state({ name: "Ada" });
     const names: string[] = [];
