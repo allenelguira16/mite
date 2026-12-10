@@ -101,6 +101,21 @@ describe("$state and $derived", () => {
 
     expect(values).toEqual(["1:2", "3:4"]);
   });
+  it("uses custom equality when batching state writes", () => {
+    const value = $state("one", { equals: (previous, next) => previous.toLowerCase() === next.toLowerCase() });
+    const seen: string[] = [];
+    $effect(() => { seen.push(value.value); });
+    flush();
+
+    batch(() => {
+      value.value = "ONE";
+      value.value = "Two";
+    });
+    flush();
+
+    expect(seen).toEqual(["one", "Two"]);
+  });
+
   it("coalesces nested batch writes into one notification", () => {
     const count = $state(0);
     const seen: number[] = [];
@@ -183,15 +198,22 @@ describe("$state and $derived", () => {
     const count = $state(1);
     const first = $derived(() => count.value + 1);
     const second = $derived(() => first.value + 1);
+    const seen: number[] = [];
+
+    $effect(() => { seen.push(second.value); });
+    flush();
 
     batch(() => {
       count.value = 2;
       expect(second.value).toBe(4);
       count.value = 3;
       expect(second.value).toBe(5);
+      expect(seen).toEqual([3]);
     });
 
+    flush();
     expect(second.value).toBe(5);
+    expect(seen).toEqual([3, 5]);
   });
 
   it("reuses the batched-source queue across consecutive batches", () => {
@@ -214,6 +236,26 @@ describe("$state and $derived", () => {
     flush();
 
     expect(seen).toEqual([0, 2, 4]);
+  });
+
+  it("preserves Object.is equality for NaN and signed zero", () => {
+    const value = $state(Number.NaN);
+    const seen: number[] = [];
+    $effect(() => { seen.push(value.value); });
+    flush();
+
+    value.value = Number.NaN;
+    flush();
+    expect(seen).toHaveLength(1);
+
+    value.value = 0;
+    flush();
+    value.value = -0;
+    flush();
+
+    expect(seen).toHaveLength(3);
+    expect(Object.is(seen[1], 0)).toBe(true);
+    expect(Object.is(seen[2], -0)).toBe(true);
   });
 
   it("supports state values that are objects but only tracks whole-value replacement", () => {

@@ -37,6 +37,7 @@ Fixtures are created before timed iterations and disposed after each comparison.
 - Run with the same Node version and machine state.
 - Do not compare browser and Node measurements.
 - The Mite/Solid store APIs have different write shapes (direct proxy mutation vs draft callback); the benchmark includes those public API costs.
+- Batch semantics also differ: Mite exposes each write immediately and may need to re-invalidate after an in-batch derived read; Solid stages signal writes for its update flush. The batch scaling cases are therefore an end-to-end API comparison, not an isolated measurement of queue-drain cost.
 - Async numbers include Promise and scheduler costs. They are a separate workload and should not be compared directly with synchronous cases.
 
 The Solid 2.0.5 reactive-core package declares Node.js `>=22.12.0`; use Node 22.12 or newer to run the comparison. The published Mite runtime itself remains compatible with Node 18 or newer.

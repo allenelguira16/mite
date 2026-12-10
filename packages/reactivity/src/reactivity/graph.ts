@@ -65,8 +65,10 @@ interface SignalNode<T> extends GraphNode {
   value: T;
   equals: Equality<T>;
   pendingPromise: Promise<unknown> | null;
-  /** Batch generation used to enqueue this source at most once per batch. */
-  batchId: number;
+  /** Whether this source has already been invalidated in the active batch. */
+  batchDirty: boolean;
+  /** Whether a tracked computation has pulled this source since invalidation. */
+  batchRead: boolean;
 }
 
 type ComputationState = "clean" | "check" | "dirty" | "running" | "disposed";
@@ -143,7 +145,6 @@ const effectQueue: Computation<unknown>[] = [];
 let effectQueueIndex = 0;
 const invalidationStack: Computation<unknown>[] = [];
 const batchedSources: SignalNode<unknown>[] = [];
-let activeBatchId = 0;
 let invalidating = false;
 
 function makeOwner(parent: Owner | null): Owner {
@@ -176,6 +177,7 @@ function track(source: GraphNode): void {
   const tracker = activeTracker;
   if (!tracker || tracker.computation === source) return;
   tracker.sources.add(source);
+  if (batchDepth > 0 && isSignalNode(source)) source.batchRead = true;
 }
 
 function createSignalNode<T>(value: T, equals: Equality<T> = Object.is): SignalNode<T> {
@@ -187,7 +189,8 @@ function createSignalNode<T>(value: T, equals: Equality<T> = Object.is): SignalN
     version: 0,
     pending: false,
     pendingPromise: null,
-    batchId: 0
+    batchDirty: false,
+    batchRead: false
   };
 }
 
@@ -268,17 +271,28 @@ function markCheck(source: GraphNode): void {
 
 function commitSignal<T>(node: SignalNode<T>, next: T): T {
   const previous = node.value;
-  const equal = node.equals === false ? false : node.equals(previous, next);
-  if (equal) return previous;
+  const equals = node.equals;
+  if (equals !== false) {
+    const equal = equals === Object.is ? Object.is(previous, next) : equals(previous, next);
+    if (equal) return previous;
+  }
 
   node.value = next;
-  node.version++;
   if (batchDepth > 0) {
-    if (node.batchId !== activeBatchId) {
-      node.batchId = activeBatchId;
+    // Once observers have been invalidated, further writes only need another
+    // version bump if a derived computation pulled this source in the batch.
+    if (!node.batchDirty) {
+      node.batchDirty = true;
+      node.version++;
       batchedSources.push(node as SignalNode<unknown>);
+      markCheck(node);
+    } else if (node.batchRead) {
+      node.batchRead = false;
+      node.version++;
+      markCheck(node);
     }
   } else {
+    node.version++;
     markCheck(node);
   }
   return next;
@@ -895,7 +909,6 @@ export function $effect(effect: () => void | Cleanup, options: { name?: string }
 }
 
 export function batch<T>(fn: () => T): T {
-  if (batchDepth === 0) activeBatchId++;
   batchDepth++;
   try {
     return fn();
@@ -903,7 +916,9 @@ export function batch<T>(fn: () => T): T {
     batchDepth--;
     if (batchDepth === 0) {
       for (let index = 0; index < batchedSources.length; index++) {
-        markCheck(batchedSources[index]!);
+        const source = batchedSources[index]!;
+        source.batchDirty = false;
+        source.batchRead = false;
       }
       batchedSources.length = 0;
       scheduleFlush();
