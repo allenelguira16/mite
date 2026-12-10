@@ -1,0 +1,35 @@
+{
+  "name": "@mite/reactivity",
+  "version": "0.0.1",
+  "description": "A fine-grained reactive graph for the Mite framework",
+  "license": "MIT",
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.bench.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "bench": "vitest bench"
+  },
+  "devDependencies": {
+    "@solidjs/signals": "2.0.5",
+    "typescript": "^5.8.3",
+    "vitest": "5.1.2"
+  }
+}

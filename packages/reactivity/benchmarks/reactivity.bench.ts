@@ -1,0 +1,364 @@
+import { test } from "vitest";
+import {
+  $derived,
+  $effect,
+  $state,
+  $store,
+  batch as miteBatch,
+  createRoot as createMiteRoot,
+  flush as flushMite
+} from "../src/reactivity/index.js";
+import {
+  createEffect as createSolidEffect,
+  createMemo as createSolidMemo,
+  createRoot as createSolidRoot,
+  createSignal as createSolidSignal,
+  createStore as createSolidStore,
+  flush as flushSolid,
+  resolve as resolveSolid
+} from "@solidjs/signals";
+
+type Fixture = {
+  step: (value: number) => number;
+  dispose: () => void;
+};
+
+type AsyncFixture = {
+  ready: Promise<unknown>;
+  step: (value: number) => Promise<number>;
+  dispose: () => void;
+};
+
+function createMiteMemoFixture(chainLength = 1): Fixture {
+  return createMiteRoot(dispose => {
+    const source = $state(0);
+    let current = $derived(() => source.value + 1);
+
+    for (let index = 1; index < chainLength; index++) {
+      const previous = current;
+      current = $derived(() => previous.value + 1);
+    }
+
+    return {
+      step(value: number) {
+        source.value = value;
+        flushMite();
+        return current.value;
+      },
+      dispose
+    };
+  });
+}
+
+function createSolidMemoFixture(chainLength = 1): Fixture {
+  return createSolidRoot(dispose => {
+    const [source, setSource] = createSolidSignal(0);
+    let current = createSolidMemo(() => source() + 1);
+
+    for (let index = 1; index < chainLength; index++) {
+      const previous = current;
+      current = createSolidMemo(() => previous() + 1);
+    }
+
+    return {
+      step(value: number) {
+        setSource(value);
+        flushSolid();
+        return current();
+      },
+      dispose
+    };
+  });
+}
+
+function createMiteFanoutFixture(dependentCount: number): Fixture {
+  return createMiteRoot(dispose => {
+    const source = $state(0);
+    const sinks = new Float64Array(dependentCount);
+    for (let index = 0; index < dependentCount; index++) {
+      $effect(() => {
+        sinks[index] = source.value + index;
+      });
+    }
+    flushMite();
+
+    return {
+      step(value: number) {
+        source.value = value;
+        flushMite();
+        return sinks[dependentCount - 1] ?? 0;
+      },
+      dispose
+    };
+  });
+}
+
+function createSolidFanoutFixture(dependentCount: number): Fixture {
+  return createSolidRoot(dispose => {
+    const [source, setSource] = createSolidSignal(0);
+    const sinks = new Float64Array(dependentCount);
+
+    for (let index = 0; index < dependentCount; index++) {
+      const slot = index;
+      createSolidEffect(
+        () => source(),
+        value => {
+          sinks[slot] = value + slot;
+        }
+      );
+    }
+    flushSolid();
+
+    return {
+      step(value: number) {
+        setSource(value);
+        flushSolid();
+        return sinks[dependentCount - 1] ?? 0;
+      },
+      dispose
+    };
+  });
+}
+
+function createMiteStoreFixture(): Fixture {
+  return createMiteRoot(dispose => {
+    const store = $store({ user: { visits: 0 } });
+    let observed = 0;
+
+    $effect(() => {
+      observed = store.user.visits;
+    });
+    flushMite();
+
+    return {
+      step(value: number) {
+        store.user.visits = value;
+        flushMite();
+        return observed;
+      },
+      dispose
+    };
+  });
+}
+
+function createSolidStoreFixture(): Fixture {
+  return createSolidRoot(dispose => {
+    const [store, setStore] = createSolidStore({ user: { visits: 0 } });
+    let observed = 0;
+
+    createSolidEffect(
+      () => store.user.visits,
+      value => {
+        observed = value;
+      }
+    );
+    flushSolid();
+
+    return {
+      step(value: number) {
+        setStore(draft => {
+          draft.user.visits = value;
+        });
+        flushSolid();
+        return observed;
+      },
+      dispose
+    };
+  });
+}
+function createMiteBatchFixture(writeCount: number): Fixture {
+  return createMiteRoot(dispose => {
+    const source = $state(0);
+    let observed = 0;
+    $effect(() => {
+      observed = source.value;
+    });
+    flushMite();
+
+    return {
+      step(value: number) {
+        miteBatch(() => {
+          for (let index = 0; index < writeCount; index++) {
+            source.value = value + index;
+          }
+        });
+        flushMite();
+        return observed;
+      },
+      dispose
+    };
+  });
+}
+
+function createSolidBatchFixture(writeCount: number): Fixture {
+  return createSolidRoot(dispose => {
+    const [source, setSource] = createSolidSignal(0);
+    let observed = 0;
+    createSolidEffect(
+      () => source(),
+      value => {
+        observed = value;
+      }
+    );
+    flushSolid();
+
+    return {
+      step(value: number) {
+        // Solid signal writes are staged and committed together by flush().
+        for (let index = 0; index < writeCount; index++) {
+          setSource(value + index);
+        }
+        flushSolid();
+        return observed;
+      },
+      dispose
+    };
+  });
+}
+
+async function createMiteAsyncFixture(): Promise<AsyncFixture> {
+  const fixture = createMiteRoot(dispose => {
+    const source = $state(0);
+    const doubled = $derived(async () => {
+      const snapshot = source.value;
+      await Promise.resolve();
+      return snapshot * 2;
+    });
+
+    return {
+      ready: doubled.wait(),
+      async step(value: number) {
+        source.value = value;
+        flushMite();
+        return doubled.wait();
+      },
+      dispose
+    };
+  });
+  await fixture.ready;
+  return fixture;
+}
+async function createSolidAsyncFixture(): Promise<AsyncFixture> {
+  const fixture = createSolidRoot(dispose => {
+    const [source, setSource] = createSolidSignal(0);
+    const doubled = createSolidMemo(async () => {
+      const snapshot = source();
+      await Promise.resolve();
+      return snapshot * 2;
+    });
+
+    return {
+      ready: resolveSolid(() => doubled()),
+      async step(value: number) {
+        setSource(value);
+        flushSolid();
+        return resolveSolid(() => doubled());
+      },
+      dispose
+    };
+  });
+  await fixture.ready;
+  return fixture;
+}
+
+// Benchmarks intentionally use the public reactive-core packages, not a DOM
+// renderer. Solid's current Node export is a server entry with inert effects;
+// @solidjs/signals is the actual reactive graph used by Solid 2.0 and therefore
+// the correct Node-side comparison target.
+
+test("source -> memo -> read (single dependent)", async ({ bench }) => {
+  const mite = createMiteMemoFixture(1);
+  const solid = createSolidMemoFixture(1);
+  let miteValue = 0;
+  let solidValue = 0;
+  try {
+    await bench.compare(
+      bench("Mite", () => mite.step(++miteValue)),
+      bench("Solid 2.0", () => solid.step(++solidValue))
+    );
+  } finally {
+    mite.dispose();
+    solid.dispose();
+  }
+});
+
+test("source -> memo chain (10 derived nodes)", async ({ bench }) => {
+  const mite = createMiteMemoFixture(10);
+  const solid = createSolidMemoFixture(10);
+  let miteValue = 0;
+  let solidValue = 0;
+  try {
+    await bench.compare(
+      bench("Mite", () => mite.step(++miteValue)),
+      bench("Solid 2.0", () => solid.step(++solidValue))
+    );
+  } finally {
+    mite.dispose();
+    solid.dispose();
+  }
+});
+for (const dependentCount of [100, 1_000]) {
+  test(`one source -> ${dependentCount} effects`, async ({ bench }) => {
+    const mite = createMiteFanoutFixture(dependentCount);
+    const solid = createSolidFanoutFixture(dependentCount);
+    let miteValue = 0;
+    let solidValue = 0;
+    try {
+      await bench.compare(
+        bench("Mite", () => mite.step(++miteValue)),
+        bench("Solid 2.0", () => solid.step(++solidValue))
+      );
+    } finally {
+      mite.dispose();
+      solid.dispose();
+    }
+  });
+}
+
+test("deep store nested-property write + dependent effect", async ({ bench }) => {
+  const mite = createMiteStoreFixture();
+  const solid = createSolidStoreFixture();
+  let miteValue = 0;
+  let solidValue = 0;
+  try {
+    await bench.compare(
+      bench("Mite", () => mite.step(++miteValue)),
+      bench("Solid 2.0", () => solid.step(++solidValue))
+    );
+  } finally {
+    mite.dispose();
+    solid.dispose();
+  }
+});
+
+test("100 writes + one dependent effect (batched commit)", async ({ bench }) => {
+  const mite = createMiteBatchFixture(100);
+  const solid = createSolidBatchFixture(100);
+  let miteValue = 0;
+  let solidValue = 0;
+  try {
+    await bench.compare(
+      bench("Mite", () => mite.step(miteValue += 100)),
+      bench("Solid 2.0", () => solid.step(solidValue += 100))
+    );
+  } finally {
+    mite.dispose();
+    solid.dispose();
+  }
+});
+
+test("async memo: invalidate -> settle -> read", async ({ bench }) => {
+  const mite = await createMiteAsyncFixture();
+  const solid = await createSolidAsyncFixture();
+  let miteValue = 0;
+  let solidValue = 0;
+  try {
+    await bench.compare(
+      bench("Mite", async () => mite.step(++miteValue)),
+      bench("Solid 2.0", async () => solid.step(++solidValue))
+    );
+  } finally {
+    mite.dispose();
+    solid.dispose();
+  }
+});
